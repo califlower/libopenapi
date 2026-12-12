@@ -960,3 +960,45 @@ func TestEvaluate_ResponseQuery_NotSupported(t *testing.T) {
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "no response query parameters")
 }
+
+func TestEvaluate_StatusCodeWithoutAResponseIsNil(t *testing.T) {
+	val, err := Evaluate(Expression{Type: StatusCode}, &Context{StatusCode: 504, NoResponse: true})
+	assert.NoError(t, err)
+	assert.Nil(t, val)
+}
+
+func TestResolvePointer(t *testing.T) {
+	value := map[string]any{"orders": []any{"a", "b"}, "01": "key", "a/b": "slash"}
+	node := buildYAMLNode(t, `{orders: [a, b], "01": key, "a/b": slash}`)
+	tests := []struct {
+		pointer string
+		want    any
+		wantErr string
+	}{
+		{pointer: "/orders/1", want: "b"},
+		{pointer: "/01", want: "key"},
+		{pointer: "/a~1b", want: "slash"},
+		{pointer: "/orders/01", wantErr: `invalid array index "01"`},
+		{pointer: "/orders/+1", wantErr: `invalid array index "+1"`},
+		{pointer: "/a~2b", wantErr: `invalid escape in JSON pointer "/a~2b"`},
+	}
+	for _, test := range tests {
+		for name, input := range map[string]any{"value": value, "node": node} {
+			t.Run(name+test.pointer, func(t *testing.T) {
+				got, err := ResolvePointer(input, test.pointer)
+				if test.wantErr != "" {
+					assert.ErrorContains(t, err, test.wantErr)
+					return
+				}
+				assert.NoError(t, err)
+				assert.Equal(t, test.want, got)
+			})
+		}
+	}
+}
+
+func TestNodeValue(t *testing.T) {
+	assert.Equal(t, int64(7), NodeValue(&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!int", Value: "7"}))
+	sequence := &yaml.Node{Kind: yaml.SequenceNode}
+	assert.Same(t, sequence, NodeValue(sequence))
+}

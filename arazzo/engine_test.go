@@ -734,3 +734,135 @@ func TestEngine_RunWorkflow_CustomSleepFunc(t *testing.T) {
 		assert.ErrorIs(t, result.Error, sleepErr)
 	})
 }
+
+type blockingExecutor struct {
+	calls   int
+	blocked int
+}
+
+func (b *blockingExecutor) Execute(ctx context.Context, _ *ExecutionRequest) (*ExecutionResponse, error) {
+	b.calls++
+	if b.calls <= b.blocked {
+		<-ctx.Done()
+	}
+	return &ExecutionResponse{StatusCode: 200, Body: map[string]any{"id": "x1"}}, nil
+}
+
+func idOutput(expr string) *orderedmap.Map[string, *high.OutputValue] {
+	outputs := orderedmap.New[string, *high.OutputValue]()
+	outputs.Set("id", high.NewExpressionOutputValue(expr))
+	return outputs
+}
+
+func runSingleStep(t *testing.T, step *high.Step, executor Executor) *WorkflowResult {
+	t.Helper()
+	document := &high.Arazzo{
+		Arazzo:    "1.1.0",
+		Workflows: []*high.Workflow{{WorkflowId: "root", Steps: []*high.Step{step}}},
+	}
+	result, err := NewEngine(document, executor, nil).RunWorkflow(context.Background(), "root", nil)
+	require.NoError(t, err)
+	return result
+}
+
+func retryOn(condition string) *high.FailureAction {
+	action := &high.FailureAction{Name: "retry", Type: "retry", RetryAfter: new(0.0), RetryLimit: new(int64(1))}
+	if condition != "" {
+		action.Criteria = []*high.Criterion{{Condition: condition}}
+	}
+	return action
+}
+
+func TestEngine_StepTimeout_FailsTheStep(t *testing.T) {
+	step := &high.Step{StepId: "slow", OperationId: "get", Timeout: new(int64(20)), Outputs: idOutput("$response.body#/id")}
+
+	result := runSingleStep(t, step, &blockingExecutor{blocked: 1})
+	assert.EqualError(t, result.Error, `step "slow" did not complete within its timeout of 20ms`)
+	assert.ErrorIs(t, result.Error, ErrStepTimeout)
+	assert.ErrorIs(t, result.Error, context.DeadlineExceeded)
+	assert.Zero(t, result.Steps[0].StatusCode)
+	assert.Empty(t, result.Steps[0].Outputs)
+}
+
+func TestEngine_StepTimeout_FailureActions(t *testing.T) {
+	tests := []struct {
+		name     string
+		action   *high.FailureAction
+		attempts int
+	}{
+		{"retry without criteria", retryOn(""), 2},
+		{"retry below 500", retryOn("$statusCode < 500"), 1},
+		{"retry on null", retryOn("$statusCode == null"), 2},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			step := &high.Step{
+				StepId:      "slow",
+				OperationId: "get",
+				Timeout:     new(int64(20)),
+				OnFailure:   []*high.FailureAction{test.action},
+			}
+
+			result := runSingleStep(t, step, &blockingExecutor{blocked: 1})
+			require.Len(t, result.Steps, test.attempts)
+			assert.ErrorIs(t, result.Steps[0].Error, ErrStepTimeout)
+		})
+	}
+}
+
+func TestEngine_StepTimeout_CompletesInTime(t *testing.T) {
+	step := &high.Step{StepId: "fast", OperationId: "get", Timeout: new(int64(5000)), Outputs: idOutput("$response.body#/id")}
+
+	result := runSingleStep(t, step, &blockingExecutor{})
+	require.NoError(t, result.Error)
+	assert.Equal(t, map[string]any{"id": "x1"}, result.Steps[0].Outputs)
+}
+
+func TestEngine_StepTimeout_CoversCalledWorkflow(t *testing.T) {
+	goToRecover := &high.FailureAction{Name: "recover", Type: "goto", StepId: "recover"}
+	childId := &yaml.Node{Kind: yaml.ScalarNode, Value: "$workflows.child.outputs.id"}
+	document := &high.Arazzo{
+		Arazzo: "1.1.0",
+		Workflows: []*high.Workflow{
+			{WorkflowId: "root", Steps: []*high.Step{
+				{StepId: "nested", WorkflowId: "child", Timeout: new(int64(20)), OnFailure: []*high.FailureAction{goToRecover}},
+				{StepId: "recover", OperationId: "recover", Parameters: []*high.Parameter{{Name: "childId", In: "query", Value: childId}}},
+			}},
+			{
+				WorkflowId: "child",
+				Steps:      []*high.Step{{StepId: "slow", OperationId: "get", Outputs: idOutput("$response.body#/id")}},
+				Outputs:    idOutput("$steps.slow.outputs.id"),
+			},
+		},
+	}
+
+	result, err := NewEngine(document, &blockingExecutor{blocked: 1}, nil).RunWorkflow(context.Background(), "root", nil)
+	require.NoError(t, err)
+	assert.ErrorIs(t, result.Steps[0].Error, ErrStepTimeout)
+	assert.ErrorContains(t, result.Error, "childId", "recover must not see the child's late output")
+}
+
+func TestEngine_StepTimeout_CallerDeadline(t *testing.T) {
+	step := &high.Step{StepId: "slow", OperationId: "get", Timeout: new(int64(5000)), Outputs: idOutput("$response.body#/id")}
+	document := &high.Arazzo{Arazzo: "1.1.0", Workflows: []*high.Workflow{{WorkflowId: "root", Steps: []*high.Step{step}}}}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+
+	result, err := NewEngine(document, &blockingExecutor{blocked: 1}, nil).RunWorkflow(ctx, "root", nil)
+	require.NoError(t, err)
+	assert.ErrorIs(t, result.Error, context.DeadlineExceeded)
+	assert.NotErrorIs(t, result.Error, ErrStepTimeout)
+	assert.Empty(t, result.Steps[0].Outputs)
+}
+
+func TestEngine_TransportErrorLeavesNoStatusCode(t *testing.T) {
+	step := &high.Step{
+		StepId:      "call",
+		OperationId: "get",
+		OnFailure:   []*high.FailureAction{retryOn("$statusCode == 503")},
+	}
+
+	result := runSingleStep(t, step, &failingExecutor{err: errors.New("connection refused")})
+	assert.EqualError(t, result.Error, "connection refused")
+	assert.Len(t, result.Steps, 1, "the 503 retry must not match a step with no response")
+}
