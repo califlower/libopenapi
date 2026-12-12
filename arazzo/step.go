@@ -21,7 +21,8 @@ func (e *Engine) executeStep(ctx context.Context, step *high.Step, wf *high.Work
 		Success: true,
 		Outputs: make(map[string]any),
 	}
-	exprCtx.StatusCode = nil
+	exprCtx.StatusCode = 0
+	exprCtx.NoResponse = true
 	exprCtx.RequestHeaders = nil
 	exprCtx.RequestQuery = nil
 	exprCtx.RequestPath = nil
@@ -86,7 +87,8 @@ func (e *Engine) executeStep(ctx context.Context, step *high.Step, wf *high.Work
 				} else {
 					result.StatusCode = resp.StatusCode
 
-					exprCtx.StatusCode = new(resp.StatusCode)
+					exprCtx.StatusCode = resp.StatusCode
+					exprCtx.NoResponse = false
 					exprCtx.URL = resp.URL
 					exprCtx.Method = resp.Method
 					exprCtx.ResponseHeaders = firstHeaderValues(resp.Headers)
@@ -113,8 +115,12 @@ func (e *Engine) executeStep(ctx context.Context, step *high.Step, wf *high.Work
 			result.Error = err
 		}
 	}
-	if ctx.Err() == nil && stepCtx.Err() != nil {
-		failTimedOutStep(result, exprCtx, timeout)
+	if stepCtx.Err() != nil {
+		err := ctx.Err()
+		if err == nil {
+			err = &StepTimeoutError{StepId: step.StepId, Timeout: timeout}
+		}
+		failWithoutResponse(result, exprCtx, err)
 	}
 
 	exprCtx.Steps[step.StepId] = &expression.StepContext{
@@ -126,12 +132,13 @@ func (e *Engine) executeStep(ctx context.Context, step *high.Step, wf *high.Work
 	return result
 }
 
-func failTimedOutStep(result *StepResult, exprCtx *expression.Context, timeout time.Duration) {
+func failWithoutResponse(result *StepResult, exprCtx *expression.Context, err error) {
 	result.Success = false
-	result.Error = &StepTimeoutError{StepId: result.StepId, Timeout: timeout}
+	result.Error = err
 	result.StatusCode = 0
 	clear(result.Outputs)
-	exprCtx.StatusCode = nil
+	exprCtx.StatusCode = 0
+	exprCtx.NoResponse = true
 	exprCtx.ResponseHeaders = nil
 	exprCtx.ResponseBody = nil
 }

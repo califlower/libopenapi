@@ -18,11 +18,11 @@ func TestEvaluateCriterion_SimpleCondition_StatusCodeComparison(t *testing.T) {
 		Condition: "$statusCode == 200",
 	}
 
-	ok, err := EvaluateCriterion(criterion, &expression.Context{StatusCode: new(200)})
+	ok, err := EvaluateCriterion(criterion, &expression.Context{StatusCode: 200})
 	require.NoError(t, err)
 	assert.True(t, ok)
 
-	ok, err = EvaluateCriterion(criterion, &expression.Context{StatusCode: new(500)})
+	ok, err = EvaluateCriterion(criterion, &expression.Context{StatusCode: 500})
 	require.NoError(t, err)
 	assert.False(t, ok)
 }
@@ -61,26 +61,27 @@ func TestEvaluateCriterion_SimpleCondition_NumberAndBooleanLiterals(t *testing.T
 }
 
 func TestEvaluateCriterion_SimpleCondition_Null(t *testing.T) {
+	noResponse := &expression.Context{NoResponse: true}
 	tests := []struct {
-		condition  string
-		statusCode *int
-		want       bool
+		condition string
+		ctx       *expression.Context
+		want      bool
 	}{
-		{"$statusCode == null", nil, true},
-		{"$statusCode != null", nil, false},
-		{"$statusCode == 200", nil, false},
-		{"$statusCode != 200", nil, true},
-		{"$statusCode < 500", nil, false},
-		{"$statusCode > 500", nil, false},
-		{"$statusCode <= 500", nil, false},
-		{"$statusCode >= 500", nil, false},
-		{"null == $statusCode", nil, true},
-		{"$statusCode", nil, false},
-		{"$statusCode == null", new(200), false},
+		{"$statusCode == null", noResponse, true},
+		{"$statusCode != null", noResponse, false},
+		{"$statusCode == 200", noResponse, false},
+		{"$statusCode != 200", noResponse, true},
+		{"$statusCode < 500", noResponse, false},
+		{"$statusCode > 500", noResponse, false},
+		{"$statusCode <= 500", noResponse, false},
+		{"$statusCode >= 500", noResponse, false},
+		{"null == $statusCode", noResponse, true},
+		{"$statusCode", noResponse, false},
+		{"$statusCode == null", &expression.Context{StatusCode: 200}, false},
 	}
 	for _, test := range tests {
 		t.Run(test.condition, func(t *testing.T) {
-			ok, err := EvaluateCriterion(&high.Criterion{Condition: test.condition}, &expression.Context{StatusCode: test.statusCode})
+			ok, err := EvaluateCriterion(&high.Criterion{Condition: test.condition}, test.ctx)
 			require.NoError(t, err)
 			assert.Equal(t, test.want, ok)
 		})

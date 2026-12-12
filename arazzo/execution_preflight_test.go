@@ -425,7 +425,7 @@ func TestEngine_StepOutputsAreNotPartiallyPopulatedOnEvaluationFailure(t *testin
 		&high.Step{StepId: "step", Outputs: outputs},
 		&high.Workflow{WorkflowId: "workflow"},
 		stepResult,
-		&expression.Context{StatusCode: new(200), Steps: map[string]*expression.StepContext{}},
+		&expression.Context{StatusCode: 200, Steps: map[string]*expression.StepContext{}},
 	)
 	require.Error(t, err)
 	assert.Empty(t, stepResult.Outputs,
@@ -442,7 +442,7 @@ func TestEngine_WorkflowOutputsAreNotPartiallyPopulatedOnEvaluationFailure(t *te
 
 	workflowResult := &WorkflowResult{Outputs: make(map[string]any)}
 	exprCtx := &expression.Context{
-		StatusCode: new(200),
+		StatusCode: 200,
 		Steps:      map[string]*expression.StepContext{},
 		Outputs:    make(map[string]any),
 	}

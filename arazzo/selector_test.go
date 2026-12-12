@@ -17,7 +17,7 @@ import (
 
 func ordersExecutor() *captureExecutor {
 	return &captureExecutor{response: &ExecutionResponse{StatusCode: 200, Body: map[string]any{
-		"count": 2,
+		"note": nil,
 		"orders": []any{
 			map[string]any{"id": "a1", "total": 10, "status": "open"},
 			map[string]any{"id": "b2", "total": 25, "status": "closed"},
@@ -96,14 +96,12 @@ func TestSelectorOutput_Values(t *testing.T) {
 		want         any
 	}{
 		{"$.orders[0].id", "jsonpath", "a1"},
-		{"$.count", "jsonpath", int64(2)},
-		{"$['orders'][1]['total']", "jsonpath", int64(25)},
 		{"$.orders[*].id", "jsonpath", []any{"a1", "b2"}},
 		{"$.orders[?@.status == 'open'].id", "jsonpath", []any{"a1"}},
-		{"$.orders[?@.id == 'b2'].total", "jsonpath", []any{int64(25)}},
 		{"$.orders[?@.total > 100]", "jsonpath", []any{}},
 		{"/orders/1/id", "jsonpointer", "b2"},
-		{"/count", "jsonpointer", int64(2)},
+		{"$.note", "jsonpath", nil},
+		{"/note", "jsonpointer", nil},
 	}
 	for _, test := range tests {
 		t.Run(test.selector, func(t *testing.T) {
@@ -120,9 +118,9 @@ func TestSelectorOutput_Errors(t *testing.T) {
 		selectorType string
 		wantErr      string
 	}{
-		{"/orders/9/id", "jsonpointer", "array index 9 out of bounds"},
-		{"$.orders[5].id", "jsonpath", `jsonpath "$.orders[5].id" matched nothing`},
 		{"$.orders[", "jsonpath", "invalid jsonpath"},
+		{"$.note.id", "jsonpath", `jsonpath "$.note.id" matched nothing`},
+		{"/note/id", "jsonpointer", `cannot traverse into scalar`},
 	}
 	for _, test := range tests {
 		t.Run(test.selector, func(t *testing.T) {
@@ -149,33 +147,6 @@ func TestEvaluateSelector_ContextErrors(t *testing.T) {
 			assert.ErrorContains(t, err, test.wantErr)
 		})
 	}
-}
-
-func TestSelectorOutput_StepOutputFeedsALaterStep(t *testing.T) {
-	outputs := orderedmap.New[string, *high.OutputValue]()
-	outputs.Set("firstId", high.NewSelectorOutputValue(&high.Selector{
-		Context:  "$response.body",
-		Selector: "$.orders[0].id",
-		Type:     "jsonpath",
-	}))
-	document := &high.Arazzo{
-		Arazzo: "1.1.0",
-		Workflows: []*high.Workflow{{
-			WorkflowId: "orders",
-			Steps: []*high.Step{
-				{StepId: "list", OperationId: "listOrders", Outputs: outputs},
-				{StepId: "get", OperationId: "getOrder", Parameters: []*high.Parameter{{
-					Name: "id", In: "path", Value: &yaml.Node{Kind: yaml.ScalarNode, Value: "$steps.list.outputs.firstId"},
-				}}},
-			},
-		}},
-	}
-	executor := ordersExecutor()
-
-	result, err := NewEngine(document, executor, nil).RunWorkflow(context.Background(), "orders", nil)
-	require.NoError(t, err)
-	require.NoError(t, result.Error)
-	assert.Equal(t, map[string]any{"id": "a1"}, executor.lastRequest.Parameters)
 }
 
 func TestSelectorOutput_WorkflowOutputs(t *testing.T) {

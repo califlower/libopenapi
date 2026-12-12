@@ -16,7 +16,8 @@ type Context struct {
 	Self            string
 	URL             string
 	Method          string
-	StatusCode      *int
+	StatusCode      int
+	NoResponse      bool
 	RequestHeaders  map[string]string
 	RequestQuery    map[string]string
 	RequestPath     map[string]string
@@ -86,10 +87,10 @@ func Evaluate(expr Expression, ctx *Context) (any, error) {
 	case Method:
 		return ctx.Method, nil
 	case StatusCode:
-		if ctx.StatusCode == nil {
+		if ctx.NoResponse {
 			return nil, nil
 		}
-		return *ctx.StatusCode, nil
+		return ctx.StatusCode, nil
 
 	case RequestHeader:
 		if ctx.RequestHeaders == nil {
@@ -499,6 +500,9 @@ func resolveJSONPointer(node *yaml.Node, pointer string) (any, error) {
 	if pointer == "" {
 		return node, nil
 	}
+	if strings.Count(pointer, "~") != strings.Count(pointer, "~0")+strings.Count(pointer, "~1") {
+		return nil, fmt.Errorf("invalid escape in JSON pointer %q", pointer)
+	}
 
 	// Unwrap document nodes
 	current := node
@@ -525,7 +529,7 @@ func resolveJSONPointer(node *yaml.Node, pointer string) (any, error) {
 
 		case yaml.SequenceNode:
 			idx, err := strconv.Atoi(segment)
-			if err != nil {
+			if err != nil || strconv.Itoa(idx) != segment {
 				return nil, fmt.Errorf("invalid array index %q in JSON pointer", segment)
 			}
 			if idx < 0 || idx >= len(current.Content) {
@@ -561,6 +565,9 @@ func resolveValuePointer(value any, pointer string) (any, error) {
 	if node, ok := value.(*yaml.Node); ok {
 		return resolveJSONPointer(node, pointer)
 	}
+	if strings.Count(pointer, "~") != strings.Count(pointer, "~0")+strings.Count(pointer, "~1") {
+		return nil, fmt.Errorf("invalid escape in JSON pointer %q", pointer)
+	}
 	current := value
 	for _, rawSegment := range strings.Split(pointer[1:], "/") {
 		segment := UnescapeJSONPointer(rawSegment)
@@ -573,7 +580,7 @@ func resolveValuePointer(value any, pointer string) (any, error) {
 			current = next
 		case []any:
 			index, err := strconv.Atoi(segment)
-			if err != nil {
+			if err != nil || strconv.Itoa(index) != segment {
 				return nil, fmt.Errorf("invalid array index %q in JSON pointer", segment)
 			}
 			if index < 0 || index >= len(typed) {

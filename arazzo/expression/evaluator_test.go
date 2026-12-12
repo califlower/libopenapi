@@ -29,7 +29,7 @@ func fullContext(t *testing.T) *Context {
 	return &Context{
 		URL:        "https://api.example.com/pets",
 		Method:     "GET",
-		StatusCode: new(200),
+		StatusCode: 200,
 		RequestHeaders: map[string]string{
 			"X-Api-Key":    "abc123",
 			"Content-Type": "application/json",
@@ -962,19 +962,39 @@ func TestEvaluate_ResponseQuery_NotSupported(t *testing.T) {
 }
 
 func TestEvaluate_StatusCodeWithoutAResponseIsNil(t *testing.T) {
-	val, err := Evaluate(Expression{Type: StatusCode}, &Context{})
+	val, err := Evaluate(Expression{Type: StatusCode}, &Context{StatusCode: 504, NoResponse: true})
 	assert.NoError(t, err)
 	assert.Nil(t, val)
 }
 
 func TestResolvePointer(t *testing.T) {
-	value := map[string]any{"a": []any{"x", "y"}}
-	got, err := ResolvePointer(value, "/a/1")
-	assert.NoError(t, err)
-	assert.Equal(t, "y", got)
-
-	_, err = ResolvePointer(value, "a")
-	assert.Error(t, err)
+	value := map[string]any{"orders": []any{"a", "b"}, "01": "key", "a/b": "slash"}
+	node := buildYAMLNode(t, `{orders: [a, b], "01": key, "a/b": slash}`)
+	tests := []struct {
+		pointer string
+		want    any
+		wantErr string
+	}{
+		{pointer: "/orders/1", want: "b"},
+		{pointer: "/01", want: "key"},
+		{pointer: "/a~1b", want: "slash"},
+		{pointer: "/orders/01", wantErr: `invalid array index "01"`},
+		{pointer: "/orders/+1", wantErr: `invalid array index "+1"`},
+		{pointer: "/a~2b", wantErr: `invalid escape in JSON pointer "/a~2b"`},
+	}
+	for _, test := range tests {
+		for name, input := range map[string]any{"value": value, "node": node} {
+			t.Run(name+test.pointer, func(t *testing.T) {
+				got, err := ResolvePointer(input, test.pointer)
+				if test.wantErr != "" {
+					assert.ErrorContains(t, err, test.wantErr)
+					return
+				}
+				assert.NoError(t, err)
+				assert.Equal(t, test.want, got)
+			})
+		}
+	}
 }
 
 func TestNodeValue(t *testing.T) {
