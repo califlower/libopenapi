@@ -121,6 +121,7 @@ func (e *Engine) executeStep(ctx context.Context, step *high.Step, wf *high.Work
 			err = &StepTimeoutError{StepId: step.StepId, Timeout: timeout}
 		}
 		failWithoutResponse(result, exprCtx, err)
+		hideWorkflowOutputs(state, exprCtx, step.WorkflowId)
 	}
 
 	exprCtx.Steps[step.StepId] = &expression.StepContext{
@@ -141,6 +142,15 @@ func failWithoutResponse(result *StepResult, exprCtx *expression.Context, err er
 	exprCtx.NoResponse = true
 	exprCtx.ResponseHeaders = nil
 	exprCtx.ResponseBody = nil
+}
+
+func hideWorkflowOutputs(state *executionState, exprCtx *expression.Context, workflowId string) {
+	child := state.workflowContexts[workflowId]
+	if child == nil {
+		return
+	}
+	state.workflowContexts[workflowId] = &expression.WorkflowContext{Inputs: child.Inputs}
+	exprCtx.Workflows = copyWorkflowContexts(state.workflowContexts)
 }
 
 func (e *Engine) evaluateStepSuccessCriteria(step *high.Step, exprCtx *expression.Context) error {
