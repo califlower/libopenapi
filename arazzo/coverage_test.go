@@ -648,6 +648,17 @@ func TestEvaluateRegexCriterion_NoMatch(t *testing.T) {
 	assert.False(t, ok)
 }
 
+func TestEvaluateRegexCriterion_NullContext(t *testing.T) {
+	c := &high.Criterion{
+		Condition: "^2\\d{2}$",
+		Type:      "regex",
+		Context:   "$statusCode",
+	}
+	ok, err := EvaluateCriterion(c, &expression.Context{NoResponse: true})
+	require.NoError(t, err)
+	assert.False(t, ok)
+}
+
 func TestEvaluateRegexCriterion_InvalidRegex(t *testing.T) {
 	c := &high.Criterion{
 		Condition: "[invalid",
