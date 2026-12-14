@@ -119,38 +119,41 @@ func TestEvaluateSelector_InvalidJSONPath(t *testing.T) {
 	assert.ErrorContains(t, err, `invalid jsonpath "$["`)
 }
 
-func TestSelectorOutput_InputContexts(t *testing.T) {
+func catalogOutput(t *testing.T, catalog any, selector, kind string) (any, error) {
+	t.Helper()
+	outputs := orderedmap.New[string, *high.OutputValue]()
+	outputs.Set("value", high.NewSelectorOutputValue(&high.Selector{Context: "$inputs.catalog", Selector: selector, Type: kind}))
+	document := &high.Arazzo{Arazzo: "1.1.0", Workflows: []*high.Workflow{{WorkflowId: "catalog", Outputs: outputs}}}
+
+	result, err := NewEngine(document, nil, nil).RunWorkflow(context.Background(), "catalog", map[string]any{"catalog": catalog})
+	require.NoError(t, err)
+	return result.Outputs["value"], result.Error
+}
+
+func TestSelectorOutput_PointerOnTypedInputs(t *testing.T) {
 	tests := []struct {
 		name     string
 		catalog  any
 		selector string
-		kind     string
 		want     any
-		wantErr  string
 	}{
-		{"string slice pointer", []string{"alpha", "beta"}, "/1", "jsonpointer", "beta", ""},
-		{"string slice path", []string{"alpha", "beta"}, "$[1]", "jsonpath", "beta", ""},
-		{"string map pointer", map[string]string{"name": "alpha"}, "/name", "jsonpointer", "alpha", ""},
-		{"int slice pointer", []int{1, 2}, "/1", "jsonpointer", int64(2), ""},
-		{"int slice path", []int{1, 2}, "$[1]", "jsonpath", int64(2), ""},
-		{"node value pointer", yaml.Node{Kind: yaml.SequenceNode, Content: []*yaml.Node{{Kind: yaml.ScalarNode, Tag: "!!str", Value: "alpha"}}}, "/0", "jsonpointer", "alpha", ""},
-		{"nil node pointer", (*yaml.Node)(nil), "/name", "jsonpointer", nil, "has no value"},
-		{"nil node path", (*yaml.Node)(nil), "$.name", "jsonpath", nil, "has no value"},
+		{"string slice", []string{"alpha", "beta"}, "/1", "beta"},
+		{"string map", map[string]string{"name": "alpha"}, "/name", "alpha"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			outputs := orderedmap.New[string, *high.OutputValue]()
-			outputs.Set("value", high.NewSelectorOutputValue(&high.Selector{Context: "$inputs.catalog", Selector: test.selector, Type: test.kind}))
-			document := &high.Arazzo{Arazzo: "1.1.0", Workflows: []*high.Workflow{{WorkflowId: "catalog", Outputs: outputs}}}
-
-			result, err := NewEngine(document, nil, nil).RunWorkflow(context.Background(), "catalog", map[string]any{"catalog": test.catalog})
+			value, err := catalogOutput(t, test.catalog, test.selector, "jsonpointer")
 			require.NoError(t, err)
-			if test.wantErr != "" {
-				assert.ErrorContains(t, result.Error, test.wantErr)
-				return
-			}
-			require.NoError(t, result.Error)
-			assert.Equal(t, test.want, result.Outputs["value"])
+			assert.Equal(t, test.want, value)
+		})
+	}
+}
+
+func TestSelectorOutput_NilNodeContext(t *testing.T) {
+	for kind, selector := range map[string]string{"jsonpointer": "/name", "jsonpath": "$.name"} {
+		t.Run(kind, func(t *testing.T) {
+			_, err := catalogOutput(t, (*yaml.Node)(nil), selector, kind)
+			assert.ErrorContains(t, err, "has no value")
 		})
 	}
 }

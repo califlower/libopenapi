@@ -7,7 +7,6 @@ import (
 	"context"
 	"errors"
 	"math"
-	"strconv"
 	"testing"
 	"time"
 
@@ -822,8 +821,8 @@ func TestEngine_StepTimeout_FailureActions(t *testing.T) {
 }
 
 func TestEngine_StepTimeout_CompletesInTime(t *testing.T) {
-	for _, timeout := range []int64{5000, math.MaxInt64} {
-		t.Run(strconv.FormatInt(timeout, 10), func(t *testing.T) {
+	for name, timeout := range map[string]int64{"5000": 5000, "max": math.MaxInt64} {
+		t.Run(name, func(t *testing.T) {
 			step := &high.Step{StepId: "fast", OperationId: "get", Timeout: new(timeout), Outputs: idOutput("$response.body#/id")}
 
 			result := runSingleStep(t, step, blockingExecutor{})
@@ -899,15 +898,19 @@ func TestEngine_StepTimeout_LateBodyNotRead(t *testing.T) {
 	assert.False(t, read)
 }
 
-func TestEngine_StepTimeout_ClearsURLAndMethod(t *testing.T) {
-	executor := executorFunc(func(ctx context.Context, _ *ExecutionRequest) (*ExecutionResponse, error) {
-		return &ExecutionResponse{StatusCode: 200, URL: "https://api.example/late", Method: "POST", Body: marshalHook(func() { <-ctx.Done() })}, nil
-	})
-	step := &high.Step{StepId: "slow", OperationId: "slow", Timeout: new(int64(1)), OnFailure: []*high.FailureAction{retryOn("$method == POST")}}
+func TestFailWithoutResponse(t *testing.T) {
+	result := &StepResult{StepId: "slow", Success: true, StatusCode: 200, Outputs: map[string]any{"id": "x1"}}
+	exprCtx := &expression.Context{
+		StatusCode:      200,
+		URL:             "https://api.example/late",
+		Method:          "POST",
+		ResponseHeaders: map[string]string{"Retry-After": "1"},
+		ResponseBody:    &yaml.Node{},
+	}
 
-	result := runSingleStep(t, step, executor)
-	assert.ErrorIs(t, result.Error, ErrStepTimeout)
-	assert.Len(t, result.Steps, 1)
+	failWithoutResponse(result, exprCtx, ErrStepTimeout)
+	assert.Equal(t, &StepResult{StepId: "slow", Error: ErrStepTimeout, Outputs: map[string]any{}}, result)
+	assert.Equal(t, &expression.Context{NoResponse: true}, exprCtx)
 }
 
 func TestEngine_CallerCancelSkipsFailureActions(t *testing.T) {

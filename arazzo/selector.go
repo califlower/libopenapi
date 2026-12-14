@@ -5,7 +5,7 @@ package arazzo
 
 import (
 	"fmt"
-	"strings"
+	"regexp"
 
 	"github.com/pb33f/go-yaml"
 	"github.com/pb33f/libopenapi/arazzo/expression"
@@ -35,13 +35,15 @@ func selectorSupported(selector *high.Selector) bool {
 	}
 }
 
+var jsonPointerPattern = regexp.MustCompile(`^(/([^~]|~[01])*)*$`)
+
 func (e *Engine) checkSelector(selector *high.Selector) error {
 	if !selectorSupported(selector) {
 		return ErrUnsupportedSelectorOutput
 	}
 	raw := selector.Selector
 	if selector.GetEffectiveType() == "jsonpointer" {
-		if raw != "" && (raw[0] != '/' || strings.Count(raw, "~") != strings.Count(raw, "~0")+strings.Count(raw, "~1")) {
+		if !jsonPointerPattern.MatchString(raw) {
 			return fmt.Errorf("invalid JSON pointer %q", raw)
 		}
 		return nil

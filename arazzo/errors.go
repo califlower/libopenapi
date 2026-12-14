@@ -83,7 +83,7 @@ func (e *UnsupportedSelectorOutputError) Error() string {
 		e.Unwrap(), e.WorkflowId, e.OutputName)
 }
 
-// Unwrap exposes Err, falling back to ErrUnsupportedSelectorOutput, for errors.Is.
+// Unwrap returns Err, or ErrUnsupportedSelectorOutput when Err is nil.
 func (e *UnsupportedSelectorOutputError) Unwrap() error {
 	if e.Err != nil {
 		return e.Err
