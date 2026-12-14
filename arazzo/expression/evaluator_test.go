@@ -1008,13 +1008,9 @@ func TestNodeValue(t *testing.T) {
 }
 
 func TestEvaluate_NilNodeInput(t *testing.T) {
-	for _, raw := range []string{"$inputs.catalog#/name", "$inputs.catalog.name"} {
-		t.Run(raw, func(t *testing.T) {
-			expr, err := Parse(raw)
-			assert.NoError(t, err)
-
-			_, err = Evaluate(expr, &Context{Inputs: map[string]any{"catalog": (*yaml.Node)(nil)}})
-			assert.ErrorContains(t, err, "cannot traverse into nil node")
-		})
+	ctx := &Context{Inputs: map[string]any{"catalog": (*yaml.Node)(nil)}}
+	for _, input := range []string{"$inputs.catalog#/name", "$inputs.catalog.name"} {
+		_, err := EvaluateString(input, ctx)
+		assert.ErrorContains(t, err, "cannot traverse into nil node", input)
 	}
 }
