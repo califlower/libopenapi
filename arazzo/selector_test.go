@@ -112,30 +112,25 @@ func TestSelectorOutput_Values(t *testing.T) {
 	}
 }
 
-func catalogOutput(t *testing.T, catalog any, selector, kind string) (any, error) {
-	t.Helper()
-	outputs := orderedmap.New[string, *high.OutputValue]()
-	outputs.Set("value", high.NewSelectorOutputValue(&high.Selector{Context: "$inputs.catalog", Selector: selector, Type: kind}))
-	document := &high.Arazzo{Arazzo: "1.1.0", Workflows: []*high.Workflow{{WorkflowId: "catalog", Outputs: outputs}}}
-
-	result, err := NewEngine(document, nil, nil).RunWorkflow(context.Background(), "catalog", map[string]any{"catalog": catalog})
-	require.NoError(t, err)
-	return result.Outputs["value"], result.Error
-}
-
-func TestSelectorOutput_PointerOnTypedInputs(t *testing.T) {
+func TestEvaluateSelector_PointerOnTypedInputs(t *testing.T) {
+	engine := NewEngine(&high.Arazzo{Arazzo: "1.1.0"}, nil, nil)
+	exprCtx := &expression.Context{Inputs: map[string]any{
+		"slice": []string{"alpha", "beta"},
+		"map":   map[string]string{"name": "alpha"},
+	}}
 	tests := []struct {
-		name     string
-		catalog  any
+		context  string
 		selector string
 		want     any
 	}{
-		{"string slice", []string{"alpha", "beta"}, "/1", "beta"},
-		{"string map", map[string]string{"name": "alpha"}, "/name", "alpha"},
+		{"$inputs.slice", "/1", "beta"},
+		{"$inputs.map", "/name", "alpha"},
 	}
 	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			value, err := catalogOutput(t, test.catalog, test.selector, "jsonpointer")
+		t.Run(test.context, func(t *testing.T) {
+			selector := &high.Selector{Context: test.context, Selector: test.selector, Type: "jsonpointer"}
+
+			value, err := engine.evaluateSelector(selector, exprCtx)
 			require.NoError(t, err)
 			assert.Equal(t, test.want, value)
 		})
@@ -161,7 +156,11 @@ func TestSelectorOutput_Errors(t *testing.T) {
 
 func TestEvaluateSelector_Errors(t *testing.T) {
 	engine := NewEngine(&high.Arazzo{Arazzo: "1.1.0"}, nil, nil)
-	exprCtx := &expression.Context{Inputs: map[string]any{"nilNode": (*yaml.Node)(nil), "unencodable": make(chan int), "catalog": "x"}}
+	exprCtx := &expression.Context{Inputs: map[string]any{
+		"nilNode":     (*yaml.Node)(nil),
+		"unencodable": make(chan int),
+		"catalog":     "x",
+	}}
 	tests := []struct {
 		context  string
 		selector string
@@ -176,7 +175,9 @@ func TestEvaluateSelector_Errors(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.context+" "+test.selector, func(t *testing.T) {
-			_, err := engine.evaluateSelector(&high.Selector{Context: test.context, Selector: test.selector, Type: test.kind}, exprCtx)
+			selector := &high.Selector{Context: test.context, Selector: test.selector, Type: test.kind}
+
+			_, err := engine.evaluateSelector(selector, exprCtx)
 			assert.ErrorContains(t, err, test.wantErr)
 		})
 	}
@@ -209,21 +210,22 @@ func TestSelectorOutput_AWorkflowWithSelectorOutputsCanBeCalled(t *testing.T) {
 
 func TestSelectorSupported(t *testing.T) {
 	tests := []struct {
-		name     string
-		selector *high.Selector
-		want     bool
+		kind    string
+		version string
+		want    bool
 	}{
-		{"jsonpath", &high.Selector{Type: "jsonpath"}, true},
-		{"jsonpath rfc9535", &high.Selector{ExpressionType: &high.ExpressionType{Type: "jsonpath", Version: "rfc9535"}}, true},
-		{"jsonpath draft", &high.Selector{ExpressionType: &high.ExpressionType{Type: "jsonpath", Version: "draft-goessner-dispatch-jsonpath-00"}}, false},
-		{"jsonpointer", &high.Selector{Type: "jsonpointer"}, true},
-		{"jsonpointer rfc6901", &high.Selector{ExpressionType: &high.ExpressionType{Type: "jsonpointer", Version: "rfc6901"}}, true},
-		{"jsonpointer unknown version", &high.Selector{ExpressionType: &high.ExpressionType{Type: "jsonpointer", Version: "draft"}}, false},
-		{"xpath", &high.Selector{Type: "xpath"}, false},
+		{"jsonpath", "", true},
+		{"jsonpath", "rfc9535", true},
+		{"jsonpath", "draft-goessner-dispatch-jsonpath-00", false},
+		{"jsonpointer", "", true},
+		{"jsonpointer", "rfc6901", true},
+		{"jsonpointer", "draft", false},
+		{"xpath", "", false},
 	}
 	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			assert.Equal(t, test.want, selectorSupported(test.selector))
+		t.Run(test.kind+" "+test.version, func(t *testing.T) {
+			selector := &high.Selector{ExpressionType: &high.ExpressionType{Type: test.kind, Version: test.version}}
+			assert.Equal(t, test.want, selectorSupported(selector))
 		})
 	}
 }

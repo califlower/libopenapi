@@ -758,13 +758,16 @@ func idOutput(expr string) *orderedmap.Map[string, *high.OutputValue] {
 	return outputs
 }
 
-func runSingleStep(t *testing.T, step *high.Step, executor Executor) *WorkflowResult {
-	t.Helper()
-	document := &high.Arazzo{
+func singleStep(step *high.Step) *high.Arazzo {
+	return &high.Arazzo{
 		Arazzo:    "1.1.0",
 		Workflows: []*high.Workflow{{WorkflowId: "root", Steps: []*high.Step{step}}},
 	}
-	result, err := NewEngine(document, executor, nil).RunWorkflow(context.Background(), "root", nil)
+}
+
+func runSingleStep(t *testing.T, step *high.Step, executor Executor) *WorkflowResult {
+	t.Helper()
+	result, err := NewEngine(singleStep(step), executor, nil).RunWorkflow(context.Background(), "root", nil)
 	require.NoError(t, err)
 	return result
 }
@@ -778,7 +781,12 @@ func retryOn(condition string) *high.FailureAction {
 }
 
 func TestEngine_StepTimeout_FailsTheStep(t *testing.T) {
-	step := &high.Step{StepId: "slow", OperationId: "slow", Timeout: new(int64(1)), Outputs: idOutput("$response.body#/id")}
+	step := &high.Step{
+		StepId:      "slow",
+		OperationId: "slow",
+		Timeout:     new(int64(1)),
+		Outputs:     idOutput("$response.body#/id"),
+	}
 
 	result := runSingleStep(t, step, blockingExecutor{})
 	assert.EqualError(t, result.Error, `step "slow" did not complete within its timeout of 1ms`)
@@ -817,7 +825,12 @@ func TestEngine_StepTimeout_FailureActions(t *testing.T) {
 func TestEngine_StepTimeout_CompletesInTime(t *testing.T) {
 	for name, timeout := range map[string]int64{"5000": 5000, "max": math.MaxInt64} {
 		t.Run(name, func(t *testing.T) {
-			step := &high.Step{StepId: "fast", OperationId: "get", Timeout: new(timeout), Outputs: idOutput("$response.body#/id")}
+			step := &high.Step{
+				StepId:      "fast",
+				OperationId: "get",
+				Timeout:     new(timeout),
+				Outputs:     idOutput("$response.body#/id"),
+			}
 
 			result := runSingleStep(t, step, blockingExecutor{})
 			require.NoError(t, result.Error)
@@ -837,15 +850,25 @@ func TestEngine_StepTimeout_CoversCalledWorkflow(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			goToRecover := &high.FailureAction{Name: "recover", Type: "goto", StepId: "recover"}
-			childId := &yaml.Node{Kind: yaml.ScalarNode, Value: "$workflows.child.outputs.id"}
+			nested := &high.Step{
+				StepId:     "nested",
+				WorkflowId: "child",
+				Timeout:    &test.timeout,
+				OnFailure:  []*high.FailureAction{{Name: "recover", Type: "goto", StepId: "recover"}},
+			}
+			recoverStep := &high.Step{
+				StepId:      "recover",
+				OperationId: "recover",
+				Parameters: []*high.Parameter{{
+					Name:  "childId",
+					In:    "query",
+					Value: &yaml.Node{Kind: yaml.ScalarNode, Value: "$workflows.child.outputs.id"},
+				}},
+			}
 			document := &high.Arazzo{
 				Arazzo: "1.1.0",
 				Workflows: []*high.Workflow{
-					{WorkflowId: "root", Steps: []*high.Step{
-						{StepId: "nested", WorkflowId: "child", Timeout: &test.timeout, OnFailure: []*high.FailureAction{goToRecover}},
-						{StepId: "recover", OperationId: "recover", Parameters: []*high.Parameter{{Name: "childId", In: "query", Value: childId}}},
-					}},
+					{WorkflowId: "root", Steps: []*high.Step{nested, recoverStep}},
 					{WorkflowId: "child", Steps: test.child, Outputs: idOutput("x1")},
 				},
 			}
@@ -859,12 +882,16 @@ func TestEngine_StepTimeout_CoversCalledWorkflow(t *testing.T) {
 }
 
 func TestEngine_StepTimeout_CallerDeadline(t *testing.T) {
-	step := &high.Step{StepId: "slow", OperationId: "slow", Timeout: new(int64(5000)), Outputs: idOutput("$response.body#/id")}
-	document := &high.Arazzo{Arazzo: "1.1.0", Workflows: []*high.Workflow{{WorkflowId: "root", Steps: []*high.Step{step}}}}
+	step := &high.Step{
+		StepId:      "slow",
+		OperationId: "slow",
+		Timeout:     new(int64(5000)),
+		Outputs:     idOutput("$response.body#/id"),
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Millisecond)
 	defer cancel()
 
-	result, err := NewEngine(document, blockingExecutor{}, nil).RunWorkflow(ctx, "root", nil)
+	result, err := NewEngine(singleStep(step), blockingExecutor{}, nil).RunWorkflow(ctx, "root", nil)
 	require.NoError(t, err)
 	assert.ErrorIs(t, result.Error, context.DeadlineExceeded)
 	assert.NotErrorIs(t, result.Error, ErrStepTimeout)
@@ -873,8 +900,9 @@ func TestEngine_StepTimeout_CallerDeadline(t *testing.T) {
 
 func TestEngine_StepTimeout_ExpiredBeforeRequest(t *testing.T) {
 	executor := &recordingExecutor{}
+	step := &high.Step{StepId: "write", OperationId: "placeOrder", Timeout: new(int64(0))}
 
-	result := runSingleStep(t, &high.Step{StepId: "write", OperationId: "placeOrder", Timeout: new(int64(0))}, executor)
+	result := runSingleStep(t, step, executor)
 	assert.ErrorIs(t, result.Error, ErrStepTimeout)
 	assert.Empty(t, executor.operationIDs)
 }
@@ -885,8 +913,9 @@ func TestEngine_StepTimeout_LateBodyNotRead(t *testing.T) {
 		<-ctx.Done()
 		return &ExecutionResponse{StatusCode: 200, Body: spy}, nil
 	}}
+	step := &high.Step{StepId: "slow", OperationId: "slow", Timeout: new(int64(1))}
 
-	result := runSingleStep(t, &high.Step{StepId: "slow", OperationId: "slow", Timeout: new(int64(1))}, executor)
+	result := runSingleStep(t, step, executor)
 	assert.ErrorIs(t, result.Error, ErrStepTimeout)
 	assert.False(t, spy.marshaled)
 }
@@ -913,10 +942,13 @@ func TestEngine_CallerCancelSkipsFailureActions(t *testing.T) {
 		cancel()
 		return nil, ctx.Err()
 	}}
-	step := &high.Step{StepId: "call", OperationId: "get", OnFailure: []*high.FailureAction{retryOn("$response.body#/retry == true")}}
-	document := &high.Arazzo{Arazzo: "1.1.0", Workflows: []*high.Workflow{{WorkflowId: "root", Steps: []*high.Step{step}}}}
+	step := &high.Step{
+		StepId:      "call",
+		OperationId: "get",
+		OnFailure:   []*high.FailureAction{retryOn("$response.body#/retry == true")},
+	}
 
-	result, err := NewEngine(document, executor, nil).RunWorkflow(ctx, "root", nil)
+	result, err := NewEngine(singleStep(step), executor, nil).RunWorkflow(ctx, "root", nil)
 	require.NoError(t, err)
 	assert.ErrorIs(t, result.Error, context.Canceled)
 }

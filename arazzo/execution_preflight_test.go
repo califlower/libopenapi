@@ -83,7 +83,11 @@ func TestEngine_RunWorkflowPreflightsSelectorSyntax(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.selector, func(t *testing.T) {
 			outputs := orderedmap.New[string, *high.OutputValue]()
-			outputs.Set("selected", high.NewSelectorOutputValue(&high.Selector{Context: "$response.body", Selector: test.selector, Type: test.kind}))
+			outputs.Set("selected", high.NewSelectorOutputValue(&high.Selector{
+				Context:  "$response.body",
+				Selector: test.selector,
+				Type:     test.kind,
+			}))
 			executor := &recordingExecutor{}
 			document := &high.Arazzo{Workflows: []*high.Workflow{{
 				WorkflowId: "root",
