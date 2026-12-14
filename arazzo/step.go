@@ -6,6 +6,7 @@ package arazzo
 import (
 	"context"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
@@ -33,7 +34,7 @@ func (e *Engine) executeStep(ctx context.Context, step *high.Step, wf *high.Work
 
 	stepCtx := ctx
 	var timeout time.Duration
-	if step.Timeout != nil {
+	if step.Timeout != nil && *step.Timeout <= math.MaxInt64/int64(time.Millisecond) {
 		timeout = time.Duration(*step.Timeout) * time.Millisecond
 		var cancel context.CancelFunc
 		stepCtx, cancel = context.WithTimeout(ctx, timeout)
@@ -145,6 +146,8 @@ func failWithoutResponse(result *StepResult, exprCtx *expression.Context, err er
 	clear(result.Outputs)
 	exprCtx.StatusCode = 0
 	exprCtx.NoResponse = true
+	exprCtx.URL = ""
+	exprCtx.Method = ""
 	exprCtx.ResponseHeaders = nil
 	exprCtx.ResponseBody = nil
 }

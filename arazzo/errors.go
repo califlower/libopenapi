@@ -70,20 +70,24 @@ type UnsupportedSelectorOutputError struct {
 	WorkflowId string
 	StepId     string
 	OutputName string
+	Err        error
 }
 
 // Error returns stable workflow, step, and output context.
 func (e *UnsupportedSelectorOutputError) Error() string {
 	if e.StepId != "" {
 		return fmt.Sprintf("%s: workflow %q step %q output %q",
-			ErrUnsupportedSelectorOutput, e.WorkflowId, e.StepId, e.OutputName)
+			e.Unwrap(), e.WorkflowId, e.StepId, e.OutputName)
 	}
 	return fmt.Sprintf("%s: workflow %q output %q",
-		ErrUnsupportedSelectorOutput, e.WorkflowId, e.OutputName)
+		e.Unwrap(), e.WorkflowId, e.OutputName)
 }
 
-// Unwrap exposes ErrUnsupportedSelectorOutput for errors.Is.
+// Unwrap exposes Err, falling back to ErrUnsupportedSelectorOutput, for errors.Is.
 func (e *UnsupportedSelectorOutputError) Unwrap() error {
+	if e.Err != nil {
+		return e.Err
+	}
 	return ErrUnsupportedSelectorOutput
 }
 

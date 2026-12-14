@@ -112,6 +112,13 @@ func TestSelectorOutput_Values(t *testing.T) {
 	}
 }
 
+func TestEvaluateSelector_InvalidJSONPath(t *testing.T) {
+	selector := &high.Selector{Context: "$inputs.catalog", Selector: "$[", Type: "jsonpath"}
+
+	_, err := NewEngine(&high.Arazzo{}, nil, nil).evaluateSelector(selector, &expression.Context{Inputs: map[string]any{"catalog": "x"}})
+	assert.ErrorContains(t, err, `invalid jsonpath "$["`)
+}
+
 func TestSelectorOutput_InputContexts(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -124,6 +131,9 @@ func TestSelectorOutput_InputContexts(t *testing.T) {
 		{"string slice pointer", []string{"alpha", "beta"}, "/1", "jsonpointer", "beta", ""},
 		{"string slice path", []string{"alpha", "beta"}, "$[1]", "jsonpath", "beta", ""},
 		{"string map pointer", map[string]string{"name": "alpha"}, "/name", "jsonpointer", "alpha", ""},
+		{"int slice pointer", []int{1, 2}, "/1", "jsonpointer", int64(2), ""},
+		{"int slice path", []int{1, 2}, "$[1]", "jsonpath", int64(2), ""},
+		{"node value pointer", yaml.Node{Kind: yaml.SequenceNode, Content: []*yaml.Node{{Kind: yaml.ScalarNode, Tag: "!!str", Value: "alpha"}}}, "/0", "jsonpointer", "alpha", ""},
 		{"nil node pointer", (*yaml.Node)(nil), "/name", "jsonpointer", nil, "has no value"},
 		{"nil node path", (*yaml.Node)(nil), "$.name", "jsonpath", nil, "has no value"},
 	}
@@ -151,7 +161,6 @@ func TestSelectorOutput_Errors(t *testing.T) {
 		selectorType string
 		wantErr      string
 	}{
-		{"$.orders[", "jsonpath", "invalid jsonpath"},
 		{"$.note.id", "jsonpath", `jsonpath "$.note.id" matched nothing`},
 		{"/note/id", "jsonpointer", `cannot traverse into scalar`},
 	}

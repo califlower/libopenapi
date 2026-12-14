@@ -2370,6 +2370,14 @@ func TestValidateFailureActions_RetryLimitNegative(t *testing.T) {
 	assert.Contains(t, result.Error(), "retryLimit must be non-negative")
 }
 
+func TestValidateStep_TimeoutNegative(t *testing.T) {
+	doc := validMinimalDoc()
+	doc.Workflows[0].Steps[0].Timeout = ptrInt64(-1)
+	result := Validate(doc)
+	require.NotNil(t, result)
+	assert.Contains(t, result.Error(), "timeout must be non-negative")
+}
+
 // ---------------------------------------------------------------------------
 // validateComponentReference
 // ---------------------------------------------------------------------------

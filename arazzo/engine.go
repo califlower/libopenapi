@@ -12,6 +12,7 @@ import (
 
 	"github.com/pb33f/libopenapi/arazzo/expression"
 	high "github.com/pb33f/libopenapi/datamodel/high/arazzo"
+	"github.com/pb33f/libopenapi/orderedmap"
 )
 
 const maxWorkflowDepth = 32
@@ -318,6 +319,26 @@ func (e *Engine) preflightExecution(roots ...string) error {
 		}
 		return nil
 	}
+	checkOutputs := func(workflowId, stepId string, outputs *orderedmap.Map[string, *high.OutputValue]) error {
+		if outputs == nil {
+			return nil
+		}
+		for name, output := range outputs.FromOldest() {
+			selector, ok := output.GetSelector()
+			if !ok {
+				continue
+			}
+			if err := e.checkSelector(selector); err != nil {
+				return &UnsupportedSelectorOutputError{
+					WorkflowId: workflowId,
+					StepId:     stepId,
+					OutputName: name,
+					Err:        err,
+				}
+			}
+		}
+		return nil
+	}
 	visit = func(workflowId string) error {
 		if _, ok := seen[workflowId]; ok {
 			return nil
@@ -327,15 +348,8 @@ func (e *Engine) preflightExecution(roots ...string) error {
 		if workflow == nil {
 			return nil
 		}
-		if workflow.Outputs != nil {
-			for name, output := range workflow.Outputs.FromOldest() {
-				if selector, ok := output.GetSelector(); ok && !selectorSupported(selector) {
-					return &UnsupportedSelectorOutputError{
-						WorkflowId: workflowId,
-						OutputName: name,
-					}
-				}
-			}
+		if err := checkOutputs(workflowId, "", workflow.Outputs); err != nil {
+			return err
 		}
 		if hasSelectorParameter(workflow.Parameters) {
 			return unsupported(workflowId, "", "parameters.value")
@@ -351,16 +365,8 @@ func (e *Engine) preflightExecution(roots ...string) error {
 			if step == nil {
 				continue
 			}
-			if step.Outputs != nil {
-				for name, output := range step.Outputs.FromOldest() {
-					if selector, ok := output.GetSelector(); ok && !selectorSupported(selector) {
-						return &UnsupportedSelectorOutputError{
-							WorkflowId: workflowId,
-							StepId:     step.StepId,
-							OutputName: name,
-						}
-					}
-				}
+			if err := checkOutputs(workflowId, step.StepId, step.Outputs); err != nil {
+				return err
 			}
 			switch {
 			case step.ChannelPath != "":

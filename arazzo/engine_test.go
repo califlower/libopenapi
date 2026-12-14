@@ -6,6 +6,8 @@ package arazzo
 import (
 	"context"
 	"errors"
+	"math"
+	"strconv"
 	"testing"
 	"time"
 
@@ -750,10 +752,10 @@ func (f executorFunc) Execute(ctx context.Context, req *ExecutionRequest) (*Exec
 	return f(ctx, req)
 }
 
-type marshalSpy struct{ called *bool }
+type marshalHook func()
 
-func (m marshalSpy) MarshalYAML() (any, error) {
-	*m.called = true
+func (hook marshalHook) MarshalYAML() (any, error) {
+	hook()
 	return "x1", nil
 }
 
@@ -820,11 +822,15 @@ func TestEngine_StepTimeout_FailureActions(t *testing.T) {
 }
 
 func TestEngine_StepTimeout_CompletesInTime(t *testing.T) {
-	step := &high.Step{StepId: "fast", OperationId: "get", Timeout: new(int64(5000)), Outputs: idOutput("$response.body#/id")}
+	for _, timeout := range []int64{5000, math.MaxInt64} {
+		t.Run(strconv.FormatInt(timeout, 10), func(t *testing.T) {
+			step := &high.Step{StepId: "fast", OperationId: "get", Timeout: new(timeout), Outputs: idOutput("$response.body#/id")}
 
-	result := runSingleStep(t, step, blockingExecutor{})
-	require.NoError(t, result.Error)
-	assert.Equal(t, map[string]any{"id": "x1"}, result.Steps[0].Outputs)
+			result := runSingleStep(t, step, blockingExecutor{})
+			require.NoError(t, result.Error)
+			assert.Equal(t, map[string]any{"id": "x1"}, result.Steps[0].Outputs)
+		})
+	}
 }
 
 func TestEngine_StepTimeout_CoversCalledWorkflow(t *testing.T) {
@@ -884,13 +890,24 @@ func TestEngine_StepTimeout_LateBodyNotRead(t *testing.T) {
 	read := false
 	executor := executorFunc(func(ctx context.Context, _ *ExecutionRequest) (*ExecutionResponse, error) {
 		<-ctx.Done()
-		return &ExecutionResponse{StatusCode: 200, Body: marshalSpy{&read}}, nil
+		return &ExecutionResponse{StatusCode: 200, Body: marshalHook(func() { read = true })}, nil
 	})
 	step := &high.Step{StepId: "slow", OperationId: "slow", Timeout: new(int64(1)), Outputs: idOutput("$response.body")}
 
 	result := runSingleStep(t, step, executor)
 	assert.ErrorIs(t, result.Error, ErrStepTimeout)
 	assert.False(t, read)
+}
+
+func TestEngine_StepTimeout_ClearsURLAndMethod(t *testing.T) {
+	executor := executorFunc(func(ctx context.Context, _ *ExecutionRequest) (*ExecutionResponse, error) {
+		return &ExecutionResponse{StatusCode: 200, URL: "https://api.example/late", Method: "POST", Body: marshalHook(func() { <-ctx.Done() })}, nil
+	})
+	step := &high.Step{StepId: "slow", OperationId: "slow", Timeout: new(int64(1)), OnFailure: []*high.FailureAction{retryOn("$method == POST")}}
+
+	result := runSingleStep(t, step, executor)
+	assert.ErrorIs(t, result.Error, ErrStepTimeout)
+	assert.Len(t, result.Steps, 1)
 }
 
 func TestEngine_CallerCancelSkipsFailureActions(t *testing.T) {

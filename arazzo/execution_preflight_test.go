@@ -70,6 +70,33 @@ func TestEngine_RunWorkflowPreflightsStepSelectorOutput(t *testing.T) {
 	assert.Empty(t, executor.operationIDs)
 }
 
+func TestEngine_RunWorkflowPreflightsSelectorSyntax(t *testing.T) {
+	tests := []struct {
+		selector string
+		kind     string
+		wantErr  string
+	}{
+		{"$[", "jsonpath", `invalid jsonpath "$["`},
+		{"a/b", "jsonpointer", `invalid JSON pointer "a/b": workflow "root" step "call" output "selected"`},
+		{"/a~2", "jsonpointer", `invalid JSON pointer "/a~2"`},
+	}
+	for _, test := range tests {
+		t.Run(test.selector, func(t *testing.T) {
+			outputs := orderedmap.New[string, *high.OutputValue]()
+			outputs.Set("selected", high.NewSelectorOutputValue(&high.Selector{Context: "$response.body", Selector: test.selector, Type: test.kind}))
+			executor := &recordingExecutor{}
+			document := &high.Arazzo{Workflows: []*high.Workflow{{
+				WorkflowId: "root",
+				Steps:      []*high.Step{{StepId: "call", OperationId: "get", Outputs: outputs}},
+			}}}
+
+			_, err := NewEngine(document, executor, nil).RunWorkflow(context.Background(), "root", nil)
+			assert.ErrorContains(t, err, test.wantErr)
+			assert.Empty(t, executor.operationIDs)
+		})
+	}
+}
+
 func TestEngine_RunWorkflowPreflightsWorkflowSelectorOutput(t *testing.T) {
 	executor := &recordingExecutor{}
 	document := &high.Arazzo{

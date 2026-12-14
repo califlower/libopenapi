@@ -5,6 +5,7 @@ package arazzo
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/pb33f/go-yaml"
 	"github.com/pb33f/libopenapi/arazzo/expression"
@@ -32,6 +33,23 @@ func selectorSupported(selector *high.Selector) bool {
 	default:
 		return false
 	}
+}
+
+func (e *Engine) checkSelector(selector *high.Selector) error {
+	if !selectorSupported(selector) {
+		return ErrUnsupportedSelectorOutput
+	}
+	raw := selector.Selector
+	if selector.GetEffectiveType() == "jsonpointer" {
+		if raw != "" && (raw[0] != '/' || strings.Count(raw, "~") != strings.Count(raw, "~0")+strings.Count(raw, "~1")) {
+			return fmt.Errorf("invalid JSON pointer %q", raw)
+		}
+		return nil
+	}
+	if _, err := compileCriterionJSONPath(raw, criterionJSONPathRFC9535, e.criterionCaches); err != nil {
+		return fmt.Errorf("invalid jsonpath %q: %w", raw, err)
+	}
+	return nil
 }
 
 func (e *Engine) evaluateOutputValue(output *high.OutputValue, exprCtx *expression.Context) (any, error) {
