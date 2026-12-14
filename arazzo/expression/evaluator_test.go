@@ -1006,3 +1006,15 @@ func TestNodeValue(t *testing.T) {
 	sequence := &yaml.Node{Kind: yaml.SequenceNode}
 	assert.Same(t, sequence, NodeValue(sequence))
 }
+
+func TestEvaluate_NilNodeInput(t *testing.T) {
+	for _, raw := range []string{"$inputs.catalog#/name", "$inputs.catalog.name"} {
+		t.Run(raw, func(t *testing.T) {
+			expr, err := Parse(raw)
+			assert.NoError(t, err)
+
+			_, err = Evaluate(expr, &Context{Inputs: map[string]any{"catalog": (*yaml.Node)(nil)}})
+			assert.ErrorContains(t, err, "cannot traverse into nil node")
+		})
+	}
+}

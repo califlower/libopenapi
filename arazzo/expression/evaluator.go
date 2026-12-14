@@ -500,6 +500,9 @@ func resolveJSONPointer(node *yaml.Node, pointer string) (any, error) {
 	if pointer == "" {
 		return node, nil
 	}
+	if node == nil {
+		return nil, fmt.Errorf("cannot traverse into nil node with pointer %q", pointer)
+	}
 	if strings.Count(pointer, "~") != strings.Count(pointer, "~0")+strings.Count(pointer, "~1") {
 		return nil, fmt.Errorf("invalid escape in JSON pointer %q", pointer)
 	}
