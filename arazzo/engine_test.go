@@ -744,6 +744,19 @@ func (blockingExecutor) Execute(ctx context.Context, req *ExecutionRequest) (*Ex
 	return &ExecutionResponse{StatusCode: 200, Body: map[string]any{"id": "x1"}}, nil
 }
 
+type executorFunc func(context.Context, *ExecutionRequest) (*ExecutionResponse, error)
+
+func (f executorFunc) Execute(ctx context.Context, req *ExecutionRequest) (*ExecutionResponse, error) {
+	return f(ctx, req)
+}
+
+type marshalSpy struct{ called *bool }
+
+func (m marshalSpy) MarshalYAML() (any, error) {
+	*m.called = true
+	return "x1", nil
+}
+
 func idOutput(expr string) *orderedmap.Map[string, *high.OutputValue] {
 	outputs := orderedmap.New[string, *high.OutputValue]()
 	outputs.Set("id", high.NewExpressionOutputValue(expr))
@@ -857,6 +870,42 @@ func TestEngine_StepTimeout_CallerDeadline(t *testing.T) {
 	assert.ErrorIs(t, result.Error, context.DeadlineExceeded)
 	assert.NotErrorIs(t, result.Error, ErrStepTimeout)
 	assert.Empty(t, result.Steps[0].Outputs)
+}
+
+func TestEngine_StepTimeout_ExpiredBeforeRequest(t *testing.T) {
+	executor := &recordingExecutor{}
+
+	result := runSingleStep(t, &high.Step{StepId: "write", OperationId: "placeOrder", Timeout: new(int64(0))}, executor)
+	assert.ErrorIs(t, result.Error, ErrStepTimeout)
+	assert.Empty(t, executor.operationIDs)
+}
+
+func TestEngine_StepTimeout_LateBodyNotRead(t *testing.T) {
+	read := false
+	executor := executorFunc(func(ctx context.Context, _ *ExecutionRequest) (*ExecutionResponse, error) {
+		<-ctx.Done()
+		return &ExecutionResponse{StatusCode: 200, Body: marshalSpy{&read}}, nil
+	})
+	step := &high.Step{StepId: "slow", OperationId: "slow", Timeout: new(int64(1)), Outputs: idOutput("$response.body")}
+
+	result := runSingleStep(t, step, executor)
+	assert.ErrorIs(t, result.Error, ErrStepTimeout)
+	assert.False(t, read)
+}
+
+func TestEngine_CallerCancelSkipsFailureActions(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	executor := executorFunc(func(ctx context.Context, _ *ExecutionRequest) (*ExecutionResponse, error) {
+		cancel()
+		return nil, ctx.Err()
+	})
+	step := &high.Step{StepId: "call", OperationId: "get", OnFailure: []*high.FailureAction{retryOn("$response.body#/retry == true")}}
+	document := &high.Arazzo{Arazzo: "1.1.0", Workflows: []*high.Workflow{{WorkflowId: "root", Steps: []*high.Step{step}}}}
+
+	result, err := NewEngine(document, executor, nil).RunWorkflow(ctx, "root", nil)
+	require.NoError(t, err)
+	assert.ErrorIs(t, result.Error, context.Canceled)
 }
 
 func TestEngine_TransportErrorLeavesNoStatusCode(t *testing.T) {

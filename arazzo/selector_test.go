@@ -112,6 +112,39 @@ func TestSelectorOutput_Values(t *testing.T) {
 	}
 }
 
+func TestSelectorOutput_InputContexts(t *testing.T) {
+	tests := []struct {
+		name     string
+		catalog  any
+		selector string
+		kind     string
+		want     any
+		wantErr  string
+	}{
+		{"string slice pointer", []string{"alpha", "beta"}, "/1", "jsonpointer", "beta", ""},
+		{"string slice path", []string{"alpha", "beta"}, "$[1]", "jsonpath", "beta", ""},
+		{"string map pointer", map[string]string{"name": "alpha"}, "/name", "jsonpointer", "alpha", ""},
+		{"nil node pointer", (*yaml.Node)(nil), "/name", "jsonpointer", nil, "has no value"},
+		{"nil node path", (*yaml.Node)(nil), "$.name", "jsonpath", nil, "has no value"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			outputs := orderedmap.New[string, *high.OutputValue]()
+			outputs.Set("value", high.NewSelectorOutputValue(&high.Selector{Context: "$inputs.catalog", Selector: test.selector, Type: test.kind}))
+			document := &high.Arazzo{Arazzo: "1.1.0", Workflows: []*high.Workflow{{WorkflowId: "catalog", Outputs: outputs}}}
+
+			result, err := NewEngine(document, nil, nil).RunWorkflow(context.Background(), "catalog", map[string]any{"catalog": test.catalog})
+			require.NoError(t, err)
+			if test.wantErr != "" {
+				assert.ErrorContains(t, result.Error, test.wantErr)
+				return
+			}
+			require.NoError(t, result.Error)
+			assert.Equal(t, test.want, result.Outputs["value"])
+		})
+	}
+}
+
 func TestSelectorOutput_Errors(t *testing.T) {
 	tests := []struct {
 		selector     string

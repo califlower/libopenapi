@@ -76,14 +76,19 @@ func (e *Engine) executeStep(ctx context.Context, step *high.Step, wf *high.Work
 		} else {
 			stepInputs = req.Parameters
 
-			if e.executor == nil {
+			switch {
+			case e.executor == nil:
 				result.Success = false
 				result.Error = ErrExecutorNotConfigured
-			} else {
+			case stepCtx.Err() != nil:
+				result.Success = false
+			default:
 				resp, execErr := e.executor.Execute(stepCtx, req)
 				if execErr != nil {
 					result.Success = false
 					result.Error = execErr
+				} else if stepCtx.Err() != nil {
+					result.Success = false
 				} else {
 					result.StatusCode = resp.StatusCode
 

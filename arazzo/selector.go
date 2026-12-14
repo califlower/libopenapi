@@ -47,21 +47,21 @@ func (e *Engine) evaluateSelector(selector *high.Selector, exprCtx *expression.C
 	if err != nil {
 		return nil, fmt.Errorf("failed to evaluate selector context %q: %w", selector.Context, err)
 	}
-	if value == nil {
+	root, err := toYAMLNode(value)
+	if err != nil {
+		return nil, fmt.Errorf("failed to prepare selector context %q: %w", selector.Context, err)
+	}
+	if root == nil {
 		return nil, fmt.Errorf("selector context %q has no value", selector.Context)
 	}
 
 	if selector.GetEffectiveType() == "jsonpointer" {
-		return expression.ResolvePointer(value, selector.Selector)
+		return expression.ResolvePointer(root, selector.Selector)
 	}
 
 	path, err := compileCriterionJSONPath(selector.Selector, criterionJSONPathRFC9535, e.criterionCaches)
 	if err != nil {
 		return nil, fmt.Errorf("invalid jsonpath %q: %w", selector.Selector, err)
-	}
-	root, err := toYAMLNode(value)
-	if err != nil {
-		return nil, fmt.Errorf("failed to prepare selector context %q: %w", selector.Context, err)
 	}
 	matches := path.Query(root)
 	if path.IsSingular() {

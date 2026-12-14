@@ -500,6 +500,11 @@ func (e *Engine) runWorkflow(ctx context.Context, workflowId string, inputs map[
 			continue
 		}
 
+		if err := ctx.Err(); err != nil {
+			result.Success = false
+			result.Error = err
+			break
+		}
 		actionResult, actionErr := e.processFailureActions(ctx, step, wf, exprCtx, state, stepIndexByID, retryCounts[step.StepId])
 		if actionErr != nil {
 			result.Success = false
