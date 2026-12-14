@@ -982,10 +982,14 @@ func TestResolvePointer(t *testing.T) {
 		{pointer: "/orders/+1", wantErr: `invalid array index "+1"`},
 		{pointer: "/a~2b", wantErr: `invalid escape in JSON pointer "/a~2b"`},
 	}
+	resolvers := map[string]func(string) (any, error){
+		"value": func(pointer string) (any, error) { return resolveValuePointer(value, pointer) },
+		"node":  func(pointer string) (any, error) { return ResolvePointer(node, pointer) },
+	}
 	for _, test := range tests {
-		for name, input := range map[string]any{"value": value, "node": node} {
+		for name, resolve := range resolvers {
 			t.Run(name+test.pointer, func(t *testing.T) {
-				got, err := ResolvePointer(input, test.pointer)
+				got, err := resolve(test.pointer)
 				if test.wantErr != "" {
 					assert.ErrorContains(t, err, test.wantErr)
 					return

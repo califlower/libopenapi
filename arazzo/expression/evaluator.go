@@ -545,9 +545,9 @@ func resolveJSONPointer(node *yaml.Node, pointer string) (any, error) {
 	return yamlNodeToValue(current), nil
 }
 
-// ResolvePointer applies a JSON Pointer to a *yaml.Node or a decoded Go value.
-func ResolvePointer(value any, pointer string) (any, error) {
-	return resolveValuePointer(value, pointer)
+// ResolvePointer applies a JSON Pointer to a node.
+func ResolvePointer(node *yaml.Node, pointer string) (any, error) {
+	return resolveValuePointer(node, pointer)
 }
 
 // NodeValue converts a node to the value a runtime expression gives for it.
