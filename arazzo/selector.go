@@ -12,6 +12,8 @@ import (
 	high "github.com/pb33f/libopenapi/datamodel/high/arazzo"
 )
 
+var jsonPointerRegex = regexp.MustCompile(`^(/([^~]|~[01])*)*$`)
+
 func outputSupported(output *high.OutputValue) bool {
 	if output.IsExpression() {
 		return true
@@ -35,15 +37,13 @@ func selectorSupported(selector *high.Selector) bool {
 	}
 }
 
-var jsonPointerPattern = regexp.MustCompile(`^(/([^~]|~[01])*)*$`)
-
 func (e *Engine) checkSelector(selector *high.Selector) error {
 	if !selectorSupported(selector) {
 		return ErrUnsupportedSelectorOutput
 	}
 	raw := selector.Selector
 	if selector.GetEffectiveType() == "jsonpointer" {
-		if !jsonPointerPattern.MatchString(raw) {
+		if !jsonPointerRegex.MatchString(raw) {
 			return fmt.Errorf("invalid JSON pointer %q", raw)
 		}
 		return nil
