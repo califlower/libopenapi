@@ -112,13 +112,6 @@ func TestSelectorOutput_Values(t *testing.T) {
 	}
 }
 
-func TestEvaluateSelector_InvalidJSONPath(t *testing.T) {
-	selector := &high.Selector{Context: "$inputs.catalog", Selector: "$[", Type: "jsonpath"}
-
-	_, err := NewEngine(&high.Arazzo{}, nil, nil).evaluateSelector(selector, &expression.Context{Inputs: map[string]any{"catalog": "x"}})
-	assert.ErrorContains(t, err, `invalid jsonpath "$["`)
-}
-
 func catalogOutput(t *testing.T, catalog any, selector, kind string) (any, error) {
 	t.Helper()
 	outputs := orderedmap.New[string, *high.OutputValue]()
@@ -149,15 +142,6 @@ func TestSelectorOutput_PointerOnTypedInputs(t *testing.T) {
 	}
 }
 
-func TestSelectorOutput_NilNodeContext(t *testing.T) {
-	for kind, selector := range map[string]string{"jsonpointer": "/name", "jsonpath": "$.name"} {
-		t.Run(kind, func(t *testing.T) {
-			_, err := catalogOutput(t, (*yaml.Node)(nil), selector, kind)
-			assert.ErrorContains(t, err, "has no value")
-		})
-	}
-}
-
 func TestSelectorOutput_Errors(t *testing.T) {
 	tests := []struct {
 		selector     string
@@ -175,25 +159,28 @@ func TestSelectorOutput_Errors(t *testing.T) {
 	}
 }
 
-func TestEvaluateSelector_ContextErrors(t *testing.T) {
+func TestEvaluateSelector_Errors(t *testing.T) {
 	engine := NewEngine(&high.Arazzo{Arazzo: "1.1.0"}, nil, nil)
-	exprCtx := &expression.Context{Inputs: map[string]any{"empty": nil, "unencodable": make(chan int)}}
+	exprCtx := &expression.Context{Inputs: map[string]any{"nilNode": (*yaml.Node)(nil), "unencodable": make(chan int), "catalog": "x"}}
 	tests := []struct {
-		context string
-		wantErr string
+		context  string
+		selector string
+		kind     string
+		wantErr  string
 	}{
-		{"$inputs.empty", "has no value"},
-		{"$response.body", "failed to evaluate selector context"},
-		{"$inputs.unencodable", "failed to prepare selector context"},
+		{"$inputs.nilNode", "/name", "jsonpointer", "has no value"},
+		{"$inputs.nilNode", "$.name", "jsonpath", "has no value"},
+		{"$response.body", "$.id", "jsonpath", "failed to evaluate selector context"},
+		{"$inputs.unencodable", "$.id", "jsonpath", "failed to prepare selector context"},
+		{"$inputs.catalog", "$[", "jsonpath", `invalid jsonpath "$["`},
 	}
 	for _, test := range tests {
-		t.Run(test.context, func(t *testing.T) {
-			_, err := engine.evaluateSelector(&high.Selector{Context: test.context, Selector: "$.id", Type: "jsonpath"}, exprCtx)
+		t.Run(test.context+" "+test.selector, func(t *testing.T) {
+			_, err := engine.evaluateSelector(&high.Selector{Context: test.context, Selector: test.selector, Type: test.kind}, exprCtx)
 			assert.ErrorContains(t, err, test.wantErr)
 		})
 	}
 }
-
 func TestSelectorOutput_WorkflowOutputs(t *testing.T) {
 	document := &high.Arazzo{Arazzo: "1.1.0", Workflows: []*high.Workflow{ordersWorkflow()}}
 

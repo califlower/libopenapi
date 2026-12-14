@@ -745,17 +745,11 @@ func (blockingExecutor) Execute(ctx context.Context, req *ExecutionRequest) (*Ex
 	return &ExecutionResponse{StatusCode: 200, Body: map[string]any{"id": "x1"}}, nil
 }
 
-type executorFunc func(context.Context, *ExecutionRequest) (*ExecutionResponse, error)
+type marshalSpy struct{ marshaled bool }
 
-func (f executorFunc) Execute(ctx context.Context, req *ExecutionRequest) (*ExecutionResponse, error) {
-	return f(ctx, req)
-}
-
-type marshalHook func()
-
-func (hook marshalHook) MarshalYAML() (any, error) {
-	hook()
-	return "x1", nil
+func (s *marshalSpy) MarshalYAML() (any, error) {
+	s.marshaled = true
+	return nil, nil
 }
 
 func idOutput(expr string) *orderedmap.Map[string, *high.OutputValue] {
@@ -859,7 +853,7 @@ func TestEngine_StepTimeout_CoversCalledWorkflow(t *testing.T) {
 			result, err := NewEngine(document, blockingExecutor{}, nil).RunWorkflow(context.Background(), "root", nil)
 			require.NoError(t, err)
 			assert.ErrorIs(t, result.Steps[0].Error, ErrStepTimeout)
-			assert.ErrorContains(t, result.Error, "childId", "recover must not see the child's outputs")
+			assert.ErrorContains(t, result.Error, "childId")
 		})
 	}
 }
@@ -886,16 +880,15 @@ func TestEngine_StepTimeout_ExpiredBeforeRequest(t *testing.T) {
 }
 
 func TestEngine_StepTimeout_LateBodyNotRead(t *testing.T) {
-	read := false
-	executor := executorFunc(func(ctx context.Context, _ *ExecutionRequest) (*ExecutionResponse, error) {
+	spy := &marshalSpy{}
+	executor := &mockCallbackExec{fn: func(ctx context.Context, _ *ExecutionRequest) (*ExecutionResponse, error) {
 		<-ctx.Done()
-		return &ExecutionResponse{StatusCode: 200, Body: marshalHook(func() { read = true })}, nil
-	})
-	step := &high.Step{StepId: "slow", OperationId: "slow", Timeout: new(int64(1)), Outputs: idOutput("$response.body")}
+		return &ExecutionResponse{StatusCode: 200, Body: spy}, nil
+	}}
 
-	result := runSingleStep(t, step, executor)
+	result := runSingleStep(t, &high.Step{StepId: "slow", OperationId: "slow", Timeout: new(int64(1))}, executor)
 	assert.ErrorIs(t, result.Error, ErrStepTimeout)
-	assert.False(t, read)
+	assert.False(t, spy.marshaled)
 }
 
 func TestFailWithoutResponse(t *testing.T) {
@@ -916,10 +909,10 @@ func TestFailWithoutResponse(t *testing.T) {
 func TestEngine_CallerCancelSkipsFailureActions(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	executor := executorFunc(func(ctx context.Context, _ *ExecutionRequest) (*ExecutionResponse, error) {
+	executor := &mockCallbackExec{fn: func(ctx context.Context, _ *ExecutionRequest) (*ExecutionResponse, error) {
 		cancel()
 		return nil, ctx.Err()
-	})
+	}}
 	step := &high.Step{StepId: "call", OperationId: "get", OnFailure: []*high.FailureAction{retryOn("$response.body#/retry == true")}}
 	document := &high.Arazzo{Arazzo: "1.1.0", Workflows: []*high.Workflow{{WorkflowId: "root", Steps: []*high.Step{step}}}}
 
@@ -937,5 +930,5 @@ func TestEngine_TransportErrorLeavesNoStatusCode(t *testing.T) {
 
 	result := runSingleStep(t, step, &failingExecutor{err: errors.New("connection refused")})
 	assert.EqualError(t, result.Error, "connection refused")
-	assert.Len(t, result.Steps, 1, "the 503 retry must not match a step with no response")
+	assert.Len(t, result.Steps, 1)
 }

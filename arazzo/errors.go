@@ -91,7 +91,7 @@ func (e *UnsupportedSelectorOutputError) Unwrap() error {
 	return ErrUnsupportedSelectorOutput
 }
 
-// StepTimeoutError identifies a step that failed to complete within its allotted timeout window.
+// StepTimeoutError reports a step that ran past its timeout.
 type StepTimeoutError struct {
 	StepId  string
 	Timeout time.Duration
