@@ -32,6 +32,7 @@ func (e *Engine) executeStep(ctx context.Context, step *high.Step, wf *high.Work
 	exprCtx.ResponseBody = nil
 	var stepInputs map[string]any
 
+	previousWorkflow := state.workflowContexts[step.WorkflowId]
 	stepCtx := ctx
 	var timeout time.Duration
 	if step.Timeout != nil && *step.Timeout <= math.MaxInt64/int64(time.Millisecond) {
@@ -127,7 +128,7 @@ func (e *Engine) executeStep(ctx context.Context, step *high.Step, wf *high.Work
 			err = &StepTimeoutError{StepId: step.StepId, Timeout: timeout}
 		}
 		failWithoutResponse(result, exprCtx, err)
-		hideWorkflowOutputs(state, exprCtx, step.WorkflowId)
+		restoreWorkflow(state, exprCtx, step.WorkflowId, previousWorkflow)
 	}
 
 	exprCtx.Steps[step.StepId] = &expression.StepContext{
@@ -152,12 +153,12 @@ func failWithoutResponse(result *StepResult, exprCtx *expression.Context, err er
 	exprCtx.ResponseBody = nil
 }
 
-func hideWorkflowOutputs(state *executionState, exprCtx *expression.Context, workflowId string) {
-	child := state.workflowContexts[workflowId]
-	if child == nil {
-		return
+func restoreWorkflow(state *executionState, exprCtx *expression.Context, workflowId string, previous *expression.WorkflowContext) {
+	if previous == nil {
+		delete(state.workflowContexts, workflowId)
+	} else {
+		state.workflowContexts[workflowId] = previous
 	}
-	state.workflowContexts[workflowId] = &expression.WorkflowContext{Inputs: child.Inputs}
 	exprCtx.Workflows = copyWorkflowContexts(state.workflowContexts)
 }
 

@@ -1001,6 +1001,12 @@ func TestResolvePointer(t *testing.T) {
 	}
 }
 
+func TestResolvePointer_Root(t *testing.T) {
+	value, err := ResolvePointer(&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "ok"}, "")
+	assert.NoError(t, err)
+	assert.Equal(t, "ok", value)
+}
+
 func TestNodeValue(t *testing.T) {
 	assert.Equal(t, int64(7), NodeValue(&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!int", Value: "7"}))
 	sequence := &yaml.Node{Kind: yaml.SequenceNode}

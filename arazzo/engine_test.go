@@ -881,6 +881,35 @@ func TestEngine_StepTimeout_CoversCalledWorkflow(t *testing.T) {
 	}
 }
 
+func TestEngine_StepTimeout_KeepsEarlierWorkflowOutputs(t *testing.T) {
+	retryChild := &high.Step{
+		StepId:     "retry",
+		WorkflowId: "child",
+		Timeout:    new(int64(0)),
+		OnFailure:  []*high.FailureAction{{Name: "next", Type: "goto", StepId: "read"}},
+	}
+	read := &high.Step{
+		StepId:      "read",
+		OperationId: "get",
+		Parameters: []*high.Parameter{{
+			Name:  "childId",
+			In:    "query",
+			Value: &yaml.Node{Kind: yaml.ScalarNode, Value: "$workflows.child.outputs.id"},
+		}},
+	}
+	document := &high.Arazzo{
+		Arazzo: "1.1.0",
+		Workflows: []*high.Workflow{
+			{WorkflowId: "root", Steps: []*high.Step{{StepId: "first", WorkflowId: "child"}, retryChild, read}},
+			{WorkflowId: "child", Outputs: idOutput("x1")},
+		},
+	}
+
+	result, err := NewEngine(document, blockingExecutor{}, nil).RunWorkflow(context.Background(), "root", nil)
+	require.NoError(t, err)
+	assert.NoError(t, result.Error)
+}
+
 func TestEngine_StepTimeout_CallerDeadline(t *testing.T) {
 	step := &high.Step{
 		StepId:      "slow",

@@ -550,6 +550,9 @@ func resolveJSONPointer(node *yaml.Node, pointer string) (any, error) {
 
 // ResolvePointer applies a JSON Pointer to a node.
 func ResolvePointer(node *yaml.Node, pointer string) (any, error) {
+	if pointer == "" {
+		return yamlNodeToValue(node), nil
+	}
 	return resolveValuePointer(node, pointer)
 }
 
