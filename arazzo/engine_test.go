@@ -772,6 +772,18 @@ func runSingleStep(t *testing.T, step *high.Step, executor Executor) *WorkflowRe
 	return result
 }
 
+func readChildId(stepId string) *high.Step {
+	return &high.Step{
+		StepId:      stepId,
+		OperationId: "get",
+		Parameters: []*high.Parameter{{
+			Name:  "childId",
+			In:    "query",
+			Value: &yaml.Node{Kind: yaml.ScalarNode, Value: "$workflows.child.outputs.id"},
+		}},
+	}
+}
+
 func retryOn(condition string) *high.FailureAction {
 	action := &high.FailureAction{Name: "retry", Type: "retry", RetryAfter: new(0.0), RetryLimit: new(int64(1))}
 	if condition != "" {
@@ -856,19 +868,10 @@ func TestEngine_StepTimeout_CoversCalledWorkflow(t *testing.T) {
 				Timeout:    &test.timeout,
 				OnFailure:  []*high.FailureAction{{Name: "recover", Type: "goto", StepId: "recover"}},
 			}
-			recoverStep := &high.Step{
-				StepId:      "recover",
-				OperationId: "recover",
-				Parameters: []*high.Parameter{{
-					Name:  "childId",
-					In:    "query",
-					Value: &yaml.Node{Kind: yaml.ScalarNode, Value: "$workflows.child.outputs.id"},
-				}},
-			}
 			document := &high.Arazzo{
 				Arazzo: "1.1.0",
 				Workflows: []*high.Workflow{
-					{WorkflowId: "root", Steps: []*high.Step{nested, recoverStep}},
+					{WorkflowId: "root", Steps: []*high.Step{nested, readChildId("recover")}},
 					{WorkflowId: "child", Steps: test.child, Outputs: idOutput("x1")},
 				},
 			}
@@ -882,25 +885,17 @@ func TestEngine_StepTimeout_CoversCalledWorkflow(t *testing.T) {
 }
 
 func TestEngine_StepTimeout_KeepsEarlierWorkflowOutputs(t *testing.T) {
-	retryChild := &high.Step{
-		StepId:     "retry",
+	first := &high.Step{StepId: "first", WorkflowId: "child"}
+	second := &high.Step{
+		StepId:     "second",
 		WorkflowId: "child",
 		Timeout:    new(int64(0)),
 		OnFailure:  []*high.FailureAction{{Name: "next", Type: "goto", StepId: "read"}},
 	}
-	read := &high.Step{
-		StepId:      "read",
-		OperationId: "get",
-		Parameters: []*high.Parameter{{
-			Name:  "childId",
-			In:    "query",
-			Value: &yaml.Node{Kind: yaml.ScalarNode, Value: "$workflows.child.outputs.id"},
-		}},
-	}
 	document := &high.Arazzo{
 		Arazzo: "1.1.0",
 		Workflows: []*high.Workflow{
-			{WorkflowId: "root", Steps: []*high.Step{{StepId: "first", WorkflowId: "child"}, retryChild, read}},
+			{WorkflowId: "root", Steps: []*high.Step{first, second, readChildId("read")}},
 			{WorkflowId: "child", Outputs: idOutput("x1")},
 		},
 	}
